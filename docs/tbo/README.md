@@ -233,8 +233,10 @@ Mac, set the variable: a release without an Intel build gives Intel Macs nothing
 
 **Mac only, until Windows signing is set up** (owner, 3 Dec 2026): set the repository variable
 `TBO_RELEASE_WINDOWS=false`. A tag build then builds, signs and releases macOS only, needs only the
-five Apple secrets, and the release notes say Windows follows. Delete the variable once the Azure
-settings below are in place: tag builds then build Windows again and require its signing.
+five Apple secrets, and the release notes say Windows follows. Delete the variable once Windows
+signing is set up: tag builds then build Windows again and require its signing. Azure Trusted Signing
+isn't open to companies registered in India, so Windows will sign with an OV certificate from SSL.com
+through its eSigner cloud service; the Azure settings below are replaced when that certificate arrives.
 
 **Cost:** none for the runners: GitHub-hosted runners are free for public repositories. A test build
 takes about 35 minutes; a signed build takes longer, mostly waiting for Apple's notarisation.
