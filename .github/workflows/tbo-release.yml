@@ -19,6 +19,10 @@
 #         installed copies update from the newest published release.
 #     A missing signing secret or variable fails the tag build: an unsigned
 #     build is never released.
+#     Mac only, until Windows signing is set up: the repository variable
+#     TBO_RELEASE_WINDOWS=false leaves Windows out of tag builds, so a signed
+#     macOS release needs only the Apple secrets. Unset (or anything else),
+#     Windows is built and its signing is required, as before.
 #   - Actions → TBO Release → Run workflow: an unsigned test build (macOS
 #     ad-hoc signed, updates off). Installers are kept as workflow artifacts
 #     for 14 days; no release is created and no secret is used.
@@ -68,6 +72,7 @@ jobs:
     timeout-minutes: 40
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+      windows: ${{ steps.matrix.outputs.windows }}
     steps:
       - uses: actions/checkout@v7
 
@@ -90,6 +95,9 @@ jobs:
         id: matrix
         env:
           MACOS_INTEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.macos_intel) || vars.TBO_BUILD_MACOS_INTEL == 'true' }}
+          # A signed release leaves Windows out only when the variable says so;
+          # test builds always build it (unsigned).
+          WINDOWS_LEFT_OUT: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/tbo-v') && vars.TBO_RELEASE_WINDOWS == 'false' }}
         run: |
           set -euo pipefail
           targets='[
@@ -98,6 +106,13 @@ jobs:
           ]'
           if [ "$MACOS_INTEL" = "true" ]; then
             targets="$(jq -c '. + [{"name":"macOS Intel x64","os":"macos-15-intel","arch":"x64","runner_arch":"x86_64","artifact":"mac-x64","platform":"macos"}]' <<<"$targets")"
+          fi
+          if [ "$WINDOWS_LEFT_OUT" = "true" ]; then
+            targets="$(jq -c '[.[] | select(.platform != "windows")]' <<<"$targets")"
+            echo "::notice::Windows is left out of this signed release (TBO_RELEASE_WINDOWS=false): macOS only."
+            echo "windows=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "windows=true" >> "$GITHUB_OUTPUT"
           fi
           echo "matrix=$(jq -c '{include: .}' <<<"$targets")" >> "$GITHUB_OUTPUT"
           jq -r '.[].name' <<<"$targets"
@@ -467,11 +482,14 @@ jobs:
     # A pushed tag only: a manual run on a tag ref is an unsigned test build
     # and is never released.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/tbo-v')
-    needs: build
+    needs: [verify, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      # false: a macOS-only release (TBO_RELEASE_WINDOWS=false); there is no latest.yml
+      WINDOWS_BUILT: ${{ needs.verify.outputs.windows }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -499,8 +517,14 @@ jobs:
           feeds = paths.map(&load)
           versions = feeds.map { |feed| feed.fetch("version") }.uniq
           abort "The macOS update feeds disagree on the version: #{versions.join(', ')}" unless versions.length == 1
-          windows_version = load.call("latest.yml").fetch("version")
-          abort "latest.yml (#{windows_version}) and the macOS feeds (#{versions.first}) disagree on the version" unless windows_version == versions.first
+          if ENV.fetch("WINDOWS_BUILT") == "true"
+            windows_version = load.call("latest.yml").fetch("version")
+            abort "latest.yml (#{windows_version}) and the macOS feeds (#{versions.first}) disagree on the version" unless windows_version == versions.first
+          else
+            # a macOS-only release: Windows must not appear in it at all
+            abort "latest.yml found in a macOS-only release" if File.exist?("latest.yml")
+            windows_version = "not in this release"
+          end
 
           files = feeds.flat_map { |feed| feed.fetch("files") }.uniq { |file| file.fetch("url") }
           zip = files.find { |file| file.fetch("url").end_with?(".zip") }
@@ -530,11 +554,11 @@ jobs:
 
             **Signed installers:**
             - **macOS:** `TBO-Copilot-<version>-arm64.dmg` for Apple Silicon (`-x64` for Intel, when built). Signed with TBO's Apple Developer ID and notarised by Apple: open the DMG and drag TBO Copilot to Applications.
-            - **Windows:** run `TBO-Copilot-Setup-<version>.exe` (signed by ${{ vars.TBO_WINDOWS_PUBLISHER_NAME }}). The portable EXE and ZIP do not update themselves: they show a notice when a new version is out.
+            - **Windows:** ${{ needs.verify.outputs.windows == 'true' && format('run `TBO-Copilot-Setup-<version>.exe` (signed by {0}). The portable EXE and ZIP do not update themselves: they show a notice when a new version is out.', vars.TBO_WINDOWS_PUBLISHER_NAME) || 'not in this release. Signed Windows installers follow once Windows signing is set up; keep the Windows build you have until then.' }}
 
             **Updates:** TBO Copilot installs new versions by itself from this repository's releases. Settings → Info shows the version and the update setting; Help → Check for Updates checks now.
 
-            **Coming from tbo-v0.16.1, tbo-v0.16.1-2 or tbo-v0.16.1-3?** Those builds are unsigned and never update. Install this one by hand once, over the old app; your settings and data stay. Later versions then arrive by themselves.
+            **Coming from an unsigned build (every TBO Copilot release up to tbo-v0.16.3)?** Those builds never update. Install this one by hand once, over the old app; your settings and data stay. Later versions then arrive by themselves.
 
             TBO Copilot opens on the **TBO Dark** theme. Settings → General → Theme also has **TBO Light**.
 

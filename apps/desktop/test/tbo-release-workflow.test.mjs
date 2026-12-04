@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 const workflow = await readFile(
@@ -20,6 +24,13 @@ function step(name) {
   const rest = workflow.slice(start + 1);
   const end = rest.search(/\n {6}- (?:name:|uses:)|\n {2}[a-z]+:\n/);
   return end === -1 ? rest : rest.slice(0, end);
+}
+
+/** The shell script of a step's `run: |` block, without its YAML indentation. */
+function runScript(stepText) {
+  const lines = stepText.slice(stepText.indexOf("run: |\n") + "run: |\n".length).split("\n");
+  const indent = Math.min(...lines.filter((line) => line.trim()).map((line) => line.search(/\S/)));
+  return lines.map((line) => line.slice(indent)).join("\n");
 }
 
 const SIGNED = "env.TBO_SIGNED_RELEASE == 'true'";
@@ -49,7 +60,7 @@ test("TBO releases come from tbo-v tags; workflow edits and manual runs make tes
   );
   assert.match(
     workflow,
-    /release:\n\s+name: Create draft GitHub Release\n(?:\s+#.*\n)*\s+if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/tbo-v'\)\n\s+needs: build\n/,
+    /release:\n\s+name: Create draft GitHub Release\n(?:\s+#.*\n)*\s+if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/tbo-v'\)\n\s+needs: \[verify, build\]\n/,
   );
 });
 
@@ -263,6 +274,59 @@ test("the workflow checks the branding and expects the configured installer name
   assert.equal(build.mac.identity, undefined);
   assert.equal(build.mac.notarize, undefined);
 });
+
+test("TBO_RELEASE_WINDOWS=false leaves Windows out of signed tag builds, and only of them", () => {
+  // Only a pushed tbo-v tag reads the variable: manual and pull-request builds always build Windows.
+  assert.ok(
+    step("Select build targets").includes(
+      "WINDOWS_LEFT_OUT: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/tbo-v') && vars.TBO_RELEASE_WINDOWS == 'false' }}",
+    ),
+  );
+  assert.match(
+    workflow,
+    /outputs:\n\s+matrix: \$\{\{ steps\.matrix\.outputs\.matrix \}\}\n\s+windows: \$\{\{ steps\.matrix\.outputs\.windows \}\}\n/,
+  );
+  // The release knows whether Windows was built, and a macOS-only release refuses a Windows feed.
+  assert.ok(workflow.includes("WINDOWS_BUILT: ${{ needs.verify.outputs.windows }}"));
+  const merge = step("Merge the macOS update feeds");
+  assert.ok(merge.includes('if ENV.fetch("WINDOWS_BUILT") == "true"'));
+  assert.ok(merge.includes('abort "latest.yml found in a macOS-only release" if File.exist?("latest.yml")'));
+});
+
+test(
+  "the build-target script drops Windows only when told to",
+  { skip: spawnSync("jq", ["--version"]).status !== 0 && "jq is not installed" },
+  () => {
+    const script = runScript(step("Select build targets"));
+    for (const [leftOut, windows, platforms] of [
+      ["true", "false", ["macos"]],
+      ["false", "true", ["macos", "windows"]],
+    ]) {
+      const dir = mkdtempSync(join(tmpdir(), "tbo-targets-"));
+      try {
+        const output = join(dir, "github-output");
+        writeFileSync(output, "");
+        execFileSync("bash", ["-c", script], {
+          env: { ...process.env, MACOS_INTEL: "false", WINDOWS_LEFT_OUT: leftOut, GITHUB_OUTPUT: output },
+          stdio: "pipe",
+        });
+        const outputs = Object.fromEntries(
+          readFileSync(output, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+        );
+        assert.equal(outputs.windows, windows);
+        assert.deepEqual(
+          JSON.parse(outputs.matrix).include.map((target) => target.platform),
+          platforms,
+        );
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  },
+);
 
 test("Intel macOS builds are opt-in", () => {
   assert.match(workflow, /macos_intel:\n(?:\s+.+\n)*?\s+default: false/);

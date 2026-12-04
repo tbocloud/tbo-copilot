@@ -231,6 +231,15 @@ node scripts/tbo/fetch-plugins.mjs
 repository variable `TBO_BUILD_MACOS_INTEL=true` to include it in tag builds. If anyone uses an Intel
 Mac, set the variable: a release without an Intel build gives Intel Macs nothing to update to.
 
+**Mac only, until Windows signing is set up** (owner, 3 Dec 2026): set the repository variable
+`TBO_RELEASE_WINDOWS=false`. A tag build then builds, signs and releases macOS only, needs only the
+five Apple secrets, and the release notes say Windows follows. Delete the variable once Windows
+signing is set up: tag builds then build Windows again and require its signing. Azure Trusted Signing
+isn't open to companies registered in India, so Windows will sign with an OV certificate from SSL.com
+through its eSigner cloud service. The workflow can't sign through eSigner yet: that change comes with the
+certificate and replaces the Azure settings below. Until it is merged, keep `TBO_RELEASE_WINDOWS=false` and
+leave the Azure settings as they are.
+
 **Cost:** none for the runners: GitHub-hosted runners are free for public repositories. A test build
 takes about 35 minutes; a signed build takes longer, mostly waiting for Apple's notarisation.
 
@@ -266,6 +275,7 @@ Tag builds are signed; test builds are not, and need no secrets.
 | `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE` | Variable | The certificate profile name |
 | `TBO_WINDOWS_PUBLISHER_NAME` | Variable | The certificate's subject name (CN), exactly as the certificate profile shows it: the company's validated legal name. **Never change it** (below) |
 | `TBO_BUILD_MACOS_INTEL` | Variable (optional) | `true` to build macOS Intel in every tag build |
+| `TBO_RELEASE_WINDOWS` | Variable (optional) | `false` for macOS-only tag builds until Windows signing is set up; unset otherwise |
 
 **Apple, once:**
 1. Enrol the company in the **Apple Developer Program** as an organisation (99 USD a year). Apple

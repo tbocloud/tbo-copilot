@@ -15,6 +15,14 @@ import { normalizeChangelogVersion } from "./changelog-runtime.js";
  */
 export const tboEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.16.4",
+    date: "2026-12-03",
+    highlights: [
+      "On Mac, TBO Copilot is now signed and notarised by Apple: it opens without the unidentified-developer warning, and it updates itself from this version on.",
+      "The Windows version follows once its signing is set up; until then Windows keeps 0.16.3.",
+    ],
+  },
+  {
     version: "0.16.3",
     date: "2026-11-27",
     highlights: [
