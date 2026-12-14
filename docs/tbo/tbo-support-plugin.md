@@ -388,7 +388,9 @@ docs/tbo/tbo-support-plugin.md     # this document
 
 ## 14. What it needs from helpdesk
 
-**No helpdesk changes.** The plugin uses these existing APIs. This list is the **contract** to share with the helpdesk maintainers, so a rename on their side is not a surprise:
+The first version needed **no helpdesk changes** and used only the APIs in the table below. Later versions call helpdesk APIs added for them, so **the hub is deployed before the plugin is released**; the complete list today is `READ_METHODS` and `WRITE_METHODS` in `lib/helpdesk.js`. **Plugin 0.8.0** (a new site on Press) needs tbocloud/helpdesk#484 on the hub: `helpdesk.api.copilot_press.new_site_options`, `helpdesk.api.copilot_press.check_site_name`, and `helpdesk.api.copilot_press.request_action` taking `new_site`. On an older hub the two reads fail and `new_site` is refused ("needs site"), so nothing is created.
+
+The first version's APIs, the **contract** to share with the helpdesk maintainers, so a rename on their side is not a surprise:
 
 | API | Permission check in helpdesk |
 |---|---|
