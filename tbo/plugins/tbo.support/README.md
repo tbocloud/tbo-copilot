@@ -3,7 +3,7 @@
 Signs TBO Copilot in with your **Microsoft** work account through TBO Support, gives it **TBO AI**, and lets the agent **read** TBO Support: tickets and their conversation, internal notes, AI triage, fix brief, session replay, possible duplicates, the suggested reply, the estimate, and the knowledge base. It cannot change a ticket.
 
 It also reads **TBO's Press** (a site's plan, health, apps, last backup), takes a Press backup, and asks for Press
-actions such as a bench restart, which an approver decides in Teams. And the **`tbo_aws`** tool checks TBO's AWS with
+actions such as a bench restart or a new site, which an approver decides in Teams. And the **`tbo_aws`** tool checks TBO's AWS with
 your own AWS login; a change needs **Allow AWS changes** in this plugin's settings and an approver in Teams for every
 command, and delete and terminate operations are blocked. Set-up: [`docs/tbo/aws.md`](../../../docs/tbo/aws.md).
 

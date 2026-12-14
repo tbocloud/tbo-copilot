@@ -253,6 +253,7 @@ test("every action calls only allow-listed paths, and only the Press actions and
     query: "invoice",
     article: "a1",
     site: "acme.tbo365.cloud",
+    site_name: "acmeco",
     press_action: "restart_bench",
     target: "bench-0020",
     task: "TASK-2026-00021",
@@ -697,9 +698,9 @@ test("a go-live note is at most what TBO Support keeps", async () => {
   assert.match(CHANGE_TOOL.schema.properties.notes.description, /ask_go_live: .*500/);
 });
 
-// --- Phase 23, C8: Press restore and new site need details the plugin cannot send: not offered ---
+// --- Phase 23, C8: a Press restore needs details the plugin cannot send: not offered ---
 
-test("restore and new_site are not offered until the plugin can send what they need", async () => {
+test("restore is not offered until the plugin can send what it needs", async () => {
   const { PRESS_ACTIONS } = require("../../tbo.support/lib/actions");
   const posts = [];
   const client = {
@@ -708,16 +709,99 @@ test("restore and new_site are not offered until the plugin can send what they n
       return { name: "TBO-ACT-2026-00010" };
     },
   };
-  for (const action of ["restore", "new_site"]) {
-    assert.ok(!PRESS_ACTIONS.includes(action), action);
-    assert.ok(!CHANGE_TOOL.schema.properties.press_action.enum.includes(action), action);
-    assert.doesNotMatch(CHANGE_TOOL.description, new RegExp(`\\b${action}\\b`), action);
-    await assert.rejects(runAction(client, { action: "press_action", press_action: action, target: "acme.tbo365.cloud" }, ENV, CHANGE_TOOL), {
-      code: "INVALID_ARGUMENT",
-    });
-  }
+  assert.ok(!PRESS_ACTIONS.includes("restore"));
+  assert.ok(!CHANGE_TOOL.schema.properties.press_action.enum.includes("restore"));
+  assert.doesNotMatch(CHANGE_TOOL.description, /\brestore\b/);
+  await assert.rejects(runAction(client, { action: "press_action", press_action: "restore", target: "acme.tbo365.cloud" }, ENV, CHANGE_TOOL), {
+    code: "INVALID_ARGUMENT",
+  });
   assert.deepEqual(posts, []);
-  assert.deepEqual(PRESS_ACTIONS, ["restart_bench", "update_site", "migrate_site", "change_plan", "deploy"]);
+  assert.deepEqual(PRESS_ACTIONS, ["restart_bench", "update_site", "migrate_site", "change_plan", "deploy", "new_site"]);
+});
+
+// --- Phase 45: a new site on Press, asked with approval ---
+
+test("a new site's reads: Press's domain and groups, a group's apps and plans, and whether a name is free", async () => {
+  const calls = [];
+  const client = {
+    async method(path, params) {
+      calls.push([path, params]);
+      return path.endsWith(".check_site_name") ? { name: "acmeco", free: true, problem: "" } : { domain: "tbo365.cloud", groups: ["bench-group-1"] };
+    },
+  };
+  await runAction(client, { action: "press_new_site_options" }, ENV);
+  await runAction(client, { action: "press_new_site_options", bench_group: "bench-group-1" }, ENV);
+  const checked = await runAction(client, { action: "press_check_site_name", site_name: " acmeco " }, ENV);
+  assert.equal(checked.free, true);
+  assert.deepEqual(calls, [
+    ["helpdesk.api.copilot_press.new_site_options", { group: "" }],
+    ["helpdesk.api.copilot_press.new_site_options", { group: "bench-group-1" }],
+    ["helpdesk.api.copilot_press.check_site_name", { name: "acmeco" }],
+  ]);
+  // TBO Support says what is wrong with a name ("acm is too short…"), so any words go there; none is refused here
+  await assert.rejects(runAction(client, { action: "press_check_site_name" }, ENV), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(runAction(client, { action: "press_new_site_options", bench_group: "bench group 1" }, ENV), { code: "INVALID_ARGUMENT" });
+  assert.equal(calls.length, 3);
+  // both are reads: plan-safe, in the read tool
+  for (const action of ["press_new_site_options", "press_check_site_name"]) {
+    assert.ok(TOOL.planSafeActions.includes(action), action);
+    assert.ok(!CHANGE_TOOL.schema.properties.action.enum.includes(action), action);
+  }
+});
+
+test("a new site asks TBO Support with its bench group, apps, plan and reason, and nothing else", async () => {
+  const posts = [];
+  const client = {
+    async post(path, params) {
+      posts.push([path, params]);
+      return { name: "TBO-ACT-2026-00011", title: "Create the site acmeco.tbo365.cloud", assigned_to: "senior@example.com" };
+    },
+  };
+  const ask = { action: "press_action", press_action: "new_site", target: "acmeco", bench_group: "bench-group-1", apps: ["hrms", "erpnext", "hrms"], plan: "Starter", notes: "Acme's ERP, ticket 0312" };
+  const asked = await runAction(client, ask, ENV, CHANGE_TOOL);
+  assert.equal(asked.status, "waiting for approval");
+  assert.equal(asked.approver, "senior@example.com");
+  assert.deepEqual(posts, [
+    [
+      "helpdesk.api.copilot_press.request_action",
+      {
+        action: "new_site",
+        target: "acmeco",
+        extra: { group: "bench-group-1", apps: "hrms,erpnext", plan: "Starter", reason: "Acme's ERP, ticket 0312" },
+      },
+    ],
+  ]);
+  // the same site already asked for: the person joined that request
+  const joining = {
+    async post(path, params) {
+      posts.push([path, params]);
+      return { name: "TBO-ACT-2026-00011", title: "Create the site acmeco.tbo365.cloud", joined: true };
+    },
+  };
+  const joined = await runAction(joining, ask, ENV, CHANGE_TOOL);
+  assert.equal(joined.status, "already asked");
+  assert.match(joined.next, /already waiting for approval/);
+  // no apps besides frappe is fine; apps as words with commas too
+  await runAction(client, { ...ask, apps: undefined }, ENV, CHANGE_TOOL);
+  assert.equal(posts.at(-1)[1].extra.apps, "");
+  await runAction(client, { ...ask, apps: "hrms, erpnext" }, ENV, CHANGE_TOOL);
+  assert.equal(posts.at(-1)[1].extra.apps, "hrms,erpnext");
+  // what the approver needs is never left to TBO Support to guess
+  const before = posts.length;
+  for (const [change, words] of [
+    [{ bench_group: undefined }, /bench_group/],
+    [{ plan: undefined }, /new_site needs "plan"/],
+    [{ notes: undefined }, /new_site needs "notes"/],
+    [{ notes: "x".repeat(301) }, /notes/],
+    [{ apps: ["HRMS"] }, /not an app's name/],
+    [{ apps: ["hrms; drop"] }, /not an app's name/],
+    [{ target: "https://acmeco.tbo365.cloud" }, /target/],
+  ]) {
+    await assert.rejects(runAction(client, { ...ask, ...change }, ENV, CHANGE_TOOL), { code: "INVALID_ARGUMENT", message: words }, JSON.stringify(change));
+  }
+  assert.equal(posts.length, before);
+  // the tool tells the agent to read first, ask for what is missing and show a summary
+  assert.match(CHANGE_TOOL.description, /press_action new_site: .*press_new_site_options.*press_check_site_name.*never guess/);
 });
 
 // --- Phase 23, C12: a task from a ticket names its ticket ---

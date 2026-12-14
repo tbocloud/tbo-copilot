@@ -292,6 +292,20 @@ const ACTIONS = {
     return client.method("helpdesk.api.copilot_press.site_status", { site: pressName(args, "site") });
   },
 
+  // A new site (TBO Copilot Phase 45): what it may be, and whether a name is free, read before
+  // tbo_support_change press_action new_site. TBO Support asks Press; the name's problem comes back
+  // in words ("acme is too short…", "acme.tbo365.cloud is taken…").
+  async press_new_site_options(client, args) {
+    const group = args.bench_group ? pressName(args, "bench_group") : "";
+    return client.method("helpdesk.api.copilot_press.new_site_options", { group });
+  },
+
+  async press_check_site_name(client, args) {
+    const name = textArg(args, "site_name", 200);
+    if (!name) throw fail("INVALID_ARGUMENT", 'press_check_site_name needs "site_name": the part before Press\'s domain, for example acme.');
+    return client.method("helpdesk.api.copilot_press.check_site_name", { name });
+  },
+
   async press_jobs(client, args) {
     if (args.job) {
       const job = await client.method("helpdesk.api.copilot_press.job", { name: pressName(args, "job") });
@@ -546,14 +560,27 @@ const ACTIONS = {
       // an approver must never get a plan change without the plan
       if (!extra.plan) throw fail("INVALID_ARGUMENT", 'change_plan needs "plan": the plan\'s name as Press shows it.');
     }
+    if (action === "new_site") {
+      // TBO Support checks each with Press before a Senior is asked, and sends Press only these
+      // (TBO Copilot Phase 45); frappe always goes in
+      extra.group = pressName(args, "bench_group");
+      extra.apps = appNames(args);
+      extra.plan = textArg(args, "plan", 80);
+      extra.reason = textArg(args, "notes", NEW_SITE_REASON_MAX);
+      if (!extra.plan) throw fail("INVALID_ARGUMENT", 'new_site needs "plan": a plan tbo_support press_new_site_options lists for the bench group.');
+      if (!extra.reason) throw fail("INVALID_ARGUMENT", 'new_site needs "notes": why, or for whom (the approver reads it).');
+    }
     const asked = await client.post("helpdesk.api.copilot_press.request_action", { action, target, extra });
     return {
-      status: "waiting for approval",
+      // the same request was open already: the person was added to it, no second card went out
+      status: asked.joined ? "already asked" : "waiting for approval",
       approval: asked.name,
       title: asked.title,
       approver: asked.assigned_to || "the Agent Managers",
       expires_at: asked.expires_at,
-      next: "TBO Support runs it as soon as the approver presses Approve in Teams, and tells the person how it went. Nothing has run yet.",
+      next: asked.joined
+        ? "The same request was already waiting for approval: the person was added to it and hears how it went. Nothing has run yet."
+        : "TBO Support runs it as soon as the approver presses Approve in Teams, and tells the person how it went. Nothing has run yet.",
     };
   },
 };
@@ -690,9 +717,25 @@ function backupAnswer(status, site, job) {
 }
 
 // Press's approval actions; a backup needs none, and deletes are never offered. Restore (which backup files)
-// and a new site (its plan, apps, cluster) need details this plugin cannot send yet, so TBO Support would
-// refuse every request: they are left out until it can (Phase 23).
-const PRESS_ACTIONS = ["restart_bench", "update_site", "migrate_site", "change_plan", "deploy"];
+// needs details this plugin cannot send yet, so TBO Support would refuse every request: it is left out
+// until it can (Phase 23). A new site sends its bench group, apps, plan and a reason (Phase 45).
+const PRESS_ACTIONS = ["restart_bench", "update_site", "migrate_site", "change_plan", "deploy", "new_site"];
+// TBO Support keeps 300 characters of a new site's reason
+const NEW_SITE_REASON_MAX = 300;
+// a new site's apps, at most
+const NEW_SITE_APPS_MAX = 30;
+
+// A new site's apps as Frappe names them (hrms, erpnext), from a list or "hrms, erpnext"; frappe is
+// added by TBO Support.
+function appNames(args) {
+  const raw = args.apps == null || args.apps === "" ? [] : Array.isArray(args.apps) ? args.apps : String(args.apps).split(",");
+  const names = [...new Set(raw.map((a) => String(a).trim()).filter(Boolean))];
+  if (names.length > NEW_SITE_APPS_MAX) throw fail("INVALID_ARGUMENT", `"apps": at most ${NEW_SITE_APPS_MAX}.`);
+  for (const name of names) {
+    if (!/^[a-z][a-z0-9_]{0,79}$/.test(name)) throw fail("INVALID_ARGUMENT", `"apps": ${JSON.stringify(name)} is not an app's name as Frappe names it, for example hrms.`);
+  }
+  return names.join(",");
+}
 
 // A site, bench, bench group or job as Press names it.
 function pressName(args, name) {
@@ -733,6 +776,8 @@ const TOOL_DESCRIPTION = [
   "- search_knowledge_base: needs query. get_article: needs article (a name from search_knowledge_base).",
   "- press_sites: hosted sites (optional query). press_status: a site's plan, health, apps, last backup and update; needs site.",
   "- press_jobs: needs site or bench (recent jobs), job (one job's steps), or failed: true (optional hours).",
+  "- press_new_site_options: before asking for a new site: Press's domain and the bench groups; with bench_group, also that group's apps and its plans with their prices.",
+  "- press_check_site_name: whether a new site may have a name (Press's rules, and not taken); needs site_name.",
   "- my_tasks: the signed-in person's open tasks, overdue first (optional group: overdue, today, upcoming, on_hold, in_review; project; limit).",
   "- my_projects: the signed-in person's open projects, with their role and open tasks. Every task belongs to one project.",
   "- task_release: where a task's change stands on its way to the customer's sites (CI, approval, tonight or now, live); needs task.",
@@ -759,6 +804,8 @@ const TOOL_SCHEMA = {
     job: { type: "string", description: "press_jobs: one Press job's name." },
     failed: { type: "boolean", description: "press_jobs: failed jobs of the last hours." },
     hours: { type: "integer", minimum: 1, maximum: 720, description: "press_jobs with failed: how many hours back (default 24)." },
+    bench_group: { type: "string", description: "press_new_site_options: the bench group, as Press names it." },
+    site_name: { type: "string", description: "press_check_site_name: the new site's name, the part before Press's domain (for example acmeco)." },
     task: { type: "string", description: "get_task, task_release, completion_days: the task number, for example TASK-2026-00021." },
     group: { type: "string", enum: TASK_GROUPS, description: "my_tasks: only this group of tasks." },
     project: { type: "string", description: "my_tasks: only this project's tasks, for example PROJ-0002." },
@@ -779,6 +826,7 @@ const CHANGE_DESCRIPTION = [
   "Change something through TBO Support or Press, as the signed-in person. The app asks the person before each call: say first what it will do. Choose an action:",
   "- press_backup: take a backup of a site now; needs site. It runs once the person allows it, and is logged. It answers once the backup has started (a backup already running is never started again); tbo_support press_jobs gives its status. Never ask for a second backup to check on the first.",
   "- press_action: ask Press to restart_bench, update_site, migrate_site, change_plan (needs plan) or deploy (target: a bench group); needs press_action and target. It only asks an approver in Teams; TBO Support runs it after Approve. Deletes are never possible.",
+  "- press_action new_site: a new site on Press; target is its name (the part before Press's domain, for example acmeco); needs bench_group, plan and notes (why, or for whom), optional apps (frappe always goes in). First read tbo_support press_new_site_options (the bench groups; then, for the chosen group, its apps and its plans with prices) and press_check_site_name; ask the person for whatever they did not say (never guess a group, app or plan), then show them the name, group, apps, plan with its price and reason before asking. A Senior approves; TBO Support then creates the site and tells the person when it is ready (they open it from the Press dashboard).",
   "- start_task: start the person's timer on their own task (Open becomes Working); needs task.",
   "- pause_task: pause the timer of the person's own task (it stays Working); needs task.",
   "- hold_task: put the person's own task On Hold; needs task and reason (Laptop / system issue, Leave, Waiting on customer, Waiting on another task, Other), optional notes.",
@@ -796,7 +844,14 @@ const CHANGE_SCHEMA = {
     site: { type: "string", description: "press_backup: the site as Press names it." },
     press_action: { type: "string", enum: PRESS_ACTIONS, description: "press_action: what Press should do." },
     target: { type: "string", description: "press_action: the site, bench or bench group, as Press names it." },
-    plan: { type: "string", description: "press_action change_plan: the plan's name." },
+    plan: { type: "string", description: "press_action change_plan, new_site: the plan's name." },
+    bench_group: { type: "string", description: "press_action new_site: the bench group, as Press names it." },
+    apps: {
+      type: "array",
+      maxItems: NEW_SITE_APPS_MAX,
+      items: { type: "string" },
+      description: "press_action new_site: the apps besides frappe, as Frappe names them (for example hrms).",
+    },
     task: { type: "string", description: "start_task, pause_task, hold_task, resume_task, complete_task, ask_go_live: the task number, for example TASK-2026-00021." },
     when: { type: "string", enum: GO_LIVE_WHEN, description: "ask_go_live: tonight (the deploy window) or now." },
     hours_worked: { type: "number", exclusiveMinimum: 0, maximum: MAX_DAY_HOURS, description: "complete_task: the hours the person says they spent, all today." },
@@ -815,7 +870,7 @@ const CHANGE_SCHEMA = {
         additionalProperties: false,
       },
     },
-    notes: { type: "string", description: "complete_task: what was done; hold_task: more about why (both up to 2,000 characters); ask_go_live: why it is needed (up to 500 characters)." },
+    notes: { type: "string", description: "complete_task: what was done; hold_task: more about why (both up to 2,000 characters); ask_go_live: why it is needed (up to 500 characters); press_action new_site: why, or for whom (up to 300 characters)." },
     reason: { type: "string", enum: HOLD_REASONS, description: "hold_task: why the task waits." },
     text: { type: "string", description: "report_problem: what was asked, what was expected and what happened (up to 4,000 characters)." },
   },
