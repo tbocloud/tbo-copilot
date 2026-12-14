@@ -83,8 +83,11 @@ The approver gets a card in Teams.
 - *"Status of acme.tbo365.cloud"*, or *"failed jobs of the last 24 hours"*.
 - *"Take a backup of demo.tbo365.cloud"* runs once you allow it. It says **started** with Press's job; ask *"Is the
   backup of demo.tbo365.cloud done?"* for its status. Asking again while one runs starts no second backup.
-- A restart, update, migrate, plan change or deploy goes to an approver first. A restore or a new site is not
-  offered from the app yet: ask in TBO Support.
+- A restart, update, migrate, plan change or deploy goes to an approver first. A restore is not offered from the
+  app yet: ask in TBO Support.
+- *"Create a new site acme"* (plugin 0.8.0): Copilot asks for the bench group, the apps, the plan (with its price)
+  and why, checks the name with Press, shows you a summary, and asks an Infrastructure Senior to approve. You hear
+  when the site is ready; open it from the Press dashboard.
 
 **AWS** (DevOps):
 - *"Which EC2 instances are running in ap-south-1?"* uses your own AWS login (`aws sso login`). The plugin's **AWS

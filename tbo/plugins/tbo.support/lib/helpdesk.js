@@ -31,6 +31,9 @@ const READ_METHODS = new Set([
   "helpdesk.api.copilot_press.job",
   "helpdesk.api.copilot_press.failed_jobs",
   "helpdesk.api.copilot_press.deploy_history",
+  // what a new site may be, and whether a name is free (Phase 45)
+  "helpdesk.api.copilot_press.new_site_options",
+  "helpdesk.api.copilot_press.check_site_name",
   "helpdesk.api.copilot_actions.get_action_approval",
   "helpdesk.api.copilot_actions.approved_action",
   // the person's tasks, for work on a task in the desktop app (Phase 20)
