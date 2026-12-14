@@ -15,6 +15,14 @@ import { normalizeChangelogVersion } from "./changelog-runtime.js";
  */
 export const tboEntries: readonly ChangelogEntry[] = [
   {
+    version: "0.16.5",
+    date: "2026-12-14",
+    highlights: [
+      "Ask TBO Copilot for a new site on Press: it asks for the name, bench group, apps, plan (with its price) and why, checks them with Press, and an approver says yes before the site is created. You hear when it is ready.",
+      "Windows keeps 0.16.3 until its signing is set up.",
+    ],
+  },
+  {
     version: "0.16.4",
     date: "2026-12-03",
     highlights: [
